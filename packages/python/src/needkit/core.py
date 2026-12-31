@@ -20,7 +20,7 @@ from .transports import exec_transport, http_transport, mcp_transport
 
 LOCAL_HOST = re.compile(r"(localhost|127\.0\.0\.1|::1|[a-z0-9-]+\.localhost)", re.IGNORECASE)
 DEFAULTS: dict[str, Any] = {"timeoutMs": 30_000, "retries": 2, "maxRetryAfterMs": 10_000, "maxBytes": 5_000_000, "breakerFailures": 5, "breakerMs": 30_000, "onUncertain": "stop"}
-OPTIONS = {"timeout_ms": "timeoutMs", "retries": "retries", "max_retry_after_ms": "maxRetryAfterMs", "max_bytes": "maxBytes", "breaker_failures": "breakerFailures", "breaker_ms": "breakerMs", "on_uncertain": "onUncertain"}
+OPTIONS = {"timeout_ms": "timeoutMs", "deadline_ms": "deadlineMs", "retries": "retries", "max_retry_after_ms": "maxRetryAfterMs", "max_bytes": "maxBytes", "breaker_failures": "breakerFailures", "breaker_ms": "breakerMs", "on_uncertain": "onUncertain"}
 CONFIG_KEYS = {"$schema", "use", "defaults", "providers", "aliases", "policy", "allow", "registry"}
 TRANSIENT = {"timeout", "network", "provider_error", "rate_limited"}
 HINT = {"auth_failed": "check the key and its permissions", "rate_limited": "the provider's rate limit was reached"}
@@ -43,6 +43,17 @@ def _as_list(v: Any) -> list[Any]:
 
 def _bad(m: str) -> NeedError:
     return NeedError("bad_config", m)
+
+
+def _valid_deadline(ms: Any) -> bool:
+    return isinstance(ms, int) and not isinstance(ms, bool) and 1 <= ms <= 2_147_483_647
+
+
+class _CallTimeout(NeedError):
+    """An expired call budget stops failover, unlike a single transport timeout."""
+
+    def __init__(self, name: str, pid: str, outcome: str = "not_done") -> None:
+        super().__init__("timeout", "the call deadline expired", need=name, provider=pid, outcome=outcome)
 
 
 def _suggest_needs(name: str, names: list[str], same_namespace: bool = True) -> list[str]:
@@ -70,9 +81,12 @@ def check_config(config: dict[str, Any], registry: dict[str, Any]) -> None:
     for k in config:
         if k not in CONFIG_KEYS:
             raise _bad(f'need.json has an unknown setting "{k}"')
-    for k in config.get("policy", {}):
-        if k not in DEFAULTS:
+    policy = config.get("policy", {})
+    for k in policy:
+        if k not in OPTIONS.values():
             raise _bad(f'need.json policy has an unknown setting "{k}"')
+    if "deadlineMs" in policy and not _valid_deadline(policy["deadlineMs"]):
+        raise _bad("need.json policy.deadlineMs must be an integer from 1 to 2147483647")
     for name, use in config.get("use", {}).items():
         if name not in needs:
             raise _bad(f'need.json uses "{name}", which is not a known need')
@@ -141,6 +155,15 @@ class Need:
         """Do it, and return the output with the provider and every attempt."""
         started = self._now()
         definition, value, candidates, policy = self._prepare(name, input, options)
+        deadline: float | None = started + policy["deadlineMs"] / 1000 if "deadlineMs" in policy else None
+
+        def left() -> float:
+            if deadline is None:
+                return float("inf")
+            # A wait equal to the remainder must not fit because of float noise.
+            remaining = deadline - self._now()
+            return min(remaining, round(remaining, 6))
+
         effect = definition["effect"]
         attempts: list[dict[str, Any]] = []
         key = options.get("idempotency_key") or (None if effect == "read" else str(uuid.uuid4()))
@@ -148,8 +171,13 @@ class Need:
         unclear: NeedError | None = None
         for pid in [c for c in candidates if not self._is_open(c, name)] or candidates:
             try:
-                output = self._try_provider(name, definition, pid, value, policy, key, attempts)
+                output = self._try_provider(name, definition, pid, value, policy, key, attempts, left)
                 return Result(output, pid, attempts, round((self._now() - started) * 1000, 3))
+            except _CallTimeout as e:
+                if unclear:
+                    e.outcome, e.provider = "unknown", unclear.provider
+                last, unclear = e, None
+                break
             except NeedError as e:
                 last = e
                 if e.outcome == "unknown":
@@ -163,7 +191,7 @@ class Need:
         error.attempts = attempts
         if error.outcome == "unknown":
             error.message += f". It may already have been done, so check {error.provider} before you try again"
-        elif len(candidates) > 1 and error.outcome == "not_done":
+        elif not isinstance(error, _CallTimeout) and len(candidates) > 1 and error.outcome == "not_done":
             tried = ", ".join(f"{p}: {c}" for p, c in {a["provider"]: a["code"] for a in attempts}.items())
             raise NeedError("all_failed", f'no provider could do "{name}" ({tried}). Last problem: {error.message}', need=name, provider=error.provider, status=error.status, attempts=attempts) from error
         raise error
@@ -223,6 +251,8 @@ class Need:
             raise NeedError("invalid_input", f"{name}: {'; '.join(errors)}", need=name, errors=errors)
         policy = {**DEFAULTS, **({"timeoutMs": definition["timeoutMs"]} if "timeoutMs" in definition else {}), **self.config.get("policy", {})}
         policy.update({OPTIONS[k]: v for k, v in options.items() if k in OPTIONS and v is not None})
+        if "deadlineMs" in policy and not _valid_deadline(policy["deadlineMs"]):
+            raise NeedError("invalid_input", "deadline_ms must be an integer from 1 to 2147483647", need=name)
         provider = options.get("provider")
         if provider:
             if name not in self.registry["providers"].get(provider, {}).get("implements", {}):
@@ -384,8 +414,11 @@ class Need:
                 raise TemplateError(f'the header "{k}" may not hold a line break')
         return {"kind": "http", "method": r.get("method", "POST"), "url": url, "headers": headers, **({"body": body} if body is not None else {})}
 
-    def _try_provider(self, name: str, definition: dict[str, Any], pid: str, value: dict[str, Any], policy: dict[str, Any], key: str | None, attempts: list[dict[str, Any]]) -> dict[str, Any]:
+    def _try_provider(self, name: str, definition: dict[str, Any], pid: str, value: dict[str, Any], policy: dict[str, Any],
+                      key: str | None, attempts: list[dict[str, Any]], left: Callable[[], float]) -> dict[str, Any]:
         effect = definition["effect"]
+        if left() <= 0:
+            raise _CallTimeout(name, pid)
         try:
             built = self._build(name, definition, pid, value, key, self._credentials(name, pid))
         except NeedError as e:
@@ -395,8 +428,12 @@ class Need:
         n = 0
         while True:
             t0 = self._now()
+            remaining = left()
+            if remaining <= 0:
+                raise _CallTimeout(name, pid, "unknown" if maybe_done else "not_done")
+            timeout = min(policy["timeoutMs"] / 1000, remaining)
             try:
-                output = self._once(name, definition, pid, built, policy)
+                output = self._once(name, definition, pid, built, timeout, policy["maxBytes"])
                 self._record(attempts, name, {"provider": pid, "code": "ok", "durationMs": round((self._now() - t0) * 1000, 3)})
                 with self._lock:
                     self._health.pop((pid, name), None)
@@ -412,14 +449,18 @@ class Need:
                 # One unclear attempt stays unclear, even when a later attempt is plainly refused.
                 if maybe_done and e.outcome == "not_done":
                     e.outcome = "unknown"
+                if left() <= 0 and e.outcome != "done":
+                    raise _CallTimeout(name, pid, e.outcome) from e
                 safe = effect == "read" or e.outcome == "not_done" or bool(built[0].get("idempotencyHeader"))
                 delay = e.retry_after if e.retry_after is not None else min(5.0, 0.25 * 2**n) * (0.5 + self._random() / 2)
                 if e.code not in TRANSIENT or not safe or n >= policy["retries"] or delay * 1000 > policy["maxRetryAfterMs"]:
                     raise
+                if delay >= left():
+                    raise
             self._wait(delay)
             n += 1
 
-    def _once(self, name: str, definition: dict[str, Any], pid: str, built: tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]], policy: dict[str, Any]) -> dict[str, Any]:
+    def _once(self, name: str, definition: dict[str, Any], pid: str, built: tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[str]], timeout: float, max_bytes: int) -> dict[str, Any]:
         how, ctx, request, hidden = built
         kind = request["kind"]
 
@@ -427,7 +468,7 @@ class Need:
             return NeedError(code, _redact(message, hidden), need=name, provider=pid, **more)
 
         try:
-            res = self.transports[kind](**{k: v for k, v in request.items() if k != "kind"}, timeout=policy["timeoutMs"] / 1000, max_bytes=policy["maxBytes"])
+            res = self.transports[kind](**{k: v for k, v in request.items() if k != "kind"}, timeout=timeout, max_bytes=max_bytes)
         except TransportError as e:
             code = {"timeout": "timeout", "too_large": "bad_output"}.get(e.kind, "network")
             raise fail(code, f"{pid}: {e}", outcome="unknown" if e.sent else "not_done") from e

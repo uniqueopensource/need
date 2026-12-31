@@ -119,7 +119,7 @@ export interface Needs {
 }
 export type NeedName = keyof Needs;
 export type Outcome = "not_done" | "unknown" | "done";
-export interface Policy { timeoutMs?: number; retries?: number; maxRetryAfterMs?: number; maxBytes?: number; breakerFailures?: number; breakerMs?: number; onUncertain?: "stop" | "failover" }
+export interface Policy { timeoutMs?: number; deadlineMs?: number; retries?: number; maxRetryAfterMs?: number; maxBytes?: number; breakerFailures?: number; breakerMs?: number; onUncertain?: "stop" | "failover" }
 export interface CallOptions extends Policy { provider?: string; idempotencyKey?: string; signal?: AbortSignal }
 export interface Attempt { provider: string; code: string; status?: number; durationMs: number }
 export interface Result<T> { output: T; provider: string; attempts: Attempt[]; durationMs: number }

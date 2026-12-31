@@ -13,18 +13,24 @@ const suite = JSON.parse(readFileSync(new URL("../../../conformance/policy.json"
 for (const c of suite.cases) {
   test(`policy: ${c.name}`, async () => {
     const seen = [], waits = [], script = [...c.script];
+    let elapsed = 100_000;
+    const wait = async (ms) => { waits.push(ms / 1000); elapsed += ms + (c.waitExtraMs ?? 0); };
     const http = async (req) => {
       seen.push(req);
       const r = script.shift();
       assert.ok(r, "sent more requests than expected");
+      elapsed += r.elapsedMs ?? 0;
       if (r.transport) throw new TransportError(r.transport.kind, "x", r.transport.sent);
       return { status: r.status, headers: r.headers ?? {}, text: JSON.stringify(r.json) };
     };
     const secrets = c.secrets ?? suite.secrets;
     let result, error;
     try {
-      const n = new Need({ registry: suite.registry, config: c.config, secret: (s) => secrets[s], transports: { http }, wait: async (ms) => waits.push(ms / 1000) });
-      result = await n.call(c.need, c.input, c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {});
+      const secret = (s) => { elapsed += c.secretMs ?? 0; return secrets[s]; };
+      const n = new Need({ registry: suite.registry, config: c.config, secret, transports: { http }, wait, now: () => elapsed });
+      const options = c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {};
+      if ("deadlineMs" in c) options.deadlineMs = c.deadlineMs;
+      result = await n.call(c.need, c.input, options);
     } catch (e) { if (!(e instanceof NeedError)) throw e; error = e; }
     const x = c.expect;
     assert.deepEqual(seen.map((r) => new URL(r.url).hostname.split(".")[0]), x.hosts);
@@ -38,6 +44,11 @@ for (const c of suite.cases) {
     }
     if (x.to) assert.deepEqual(seen.map((r) => JSON.parse(r.body).to), x.to);
     if (x.waits) assert.deepEqual(waits, x.waits);
+    if (x.timeoutsMs) {
+      assert.deepEqual(seen.map((r) => r.timeoutMs), x.timeoutsMs);
+      assert.equal((error ?? result).attempts.length, seen.length);
+    }
+    if (x.uncertainProvider) assert.equal(error.provider, x.uncertainProvider);
     const keys = seen.map((r) => r.headers["idempotency-key"]);
     if (x.sameKey) { assert.ok(keys[0]); assert.equal(new Set(keys).size, 1); }
     if (x.key) assert.equal(keys[0], x.key);

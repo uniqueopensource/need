@@ -38,6 +38,15 @@ test("wire: a refused connection is not_done", async () => {
   for (const p of [port, 9]) await assert.rejects(chat(`http://127.0.0.1:${p}`).need("message.send", hi), code("network", "not_done"));
 });
 test("wire: a timeout is unknown", async (t) => { const url = await server(t, () => {}); await assert.rejects(chat(url, { timeoutMs: 80 }).need("message.send", hi), code("timeout", "unknown")); });
+test("deadline: a pending write uses the call budget", async (t) => {
+  const url = await server(t, () => {});
+  await assert.rejects(chat(url).need("message.send", hi, { deadlineMs: 100 }), code("timeout", "unknown"));
+});
+test("deadline: an unresolved vault lookup expires before sending", { timeout: 2000 }, async () => {
+  const n = new Need({ registry, config: { use: { "message.send": "slack" } },
+    secret: () => new Promise(() => {}), transports: { http: () => assert.fail("sent") } });
+  await assert.rejects(n.need("message.send", hi, { deadlineMs: 50 }), code("timeout", "not_done"));
+});
 test("wire: a slow body also times out", async (t) => { const url = await server(t, (_, res) => { res.write("a"); }); await assert.rejects(chat(url, { timeoutMs: 80 }).need("message.send", hi), code("timeout", "unknown")); });
 test("wire: a dropped connection is unknown", async (t) => { const url = await server(t, (req) => req.socket.destroy()); await assert.rejects(chat(url).need("message.send", hi), code("network", "unknown")); });
 test("wire: redirects are never followed", async (t) => {

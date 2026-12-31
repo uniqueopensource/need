@@ -22,7 +22,7 @@ One unclear attempt keeps the whole call unclear, even when a later attempt is p
 
 ## Error codes
 
-`invalid_input`, `unknown_need`, `bad_config`, `not_configured`, `missing_secret`, `unsupported_input` and `not_allowed` happen before anything is sent. `auth_failed`, `rejected`, `rate_limited`, `provider_error`, `timeout`, `network` and `bad_output` come from a provider. `all_failed` means that every provider surely did nothing.
+`invalid_input`, `unknown_need`, `bad_config`, `not_configured`, `missing_secret`, `unsupported_input` and `not_allowed` happen before anything is sent. `auth_failed`, `rejected`, `rate_limited`, `provider_error`, `network` and `bad_output` come from a provider. `timeout` can mean that one request or the whole call ran out of time. `all_failed` means that every provider surely did nothing.
 
 ## Retries
 

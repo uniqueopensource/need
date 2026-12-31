@@ -2219,6 +2219,108 @@
      "lacks": "AAAA-secret"
     }
    }
+  },
+  {
+   "name": "deadline: one budget pays for transport, backoff and failover",
+   "need": "note.send",
+   "config": {"use":{"note.send":["a","b"]},"policy":{"timeoutMs":900,"deadlineMs":1200}},
+   "input": {"text":"hi"},
+   "script": [{"status":429,"json":{},"headers":{"Retry-After":"0.5"},"elapsedMs":100},{"status":401,"json":{},"elapsedMs":200},{"status":200,"json":{"ok":true,"id":"1"}}],
+   "expect": {"hosts":["a","a","b"],"timeoutsMs":[900,600,400],"waits":[0.5],"provider":"b","output":{"id":"1"}}
+  },
+  {
+   "name": "deadline: call overrides policy and includes key lookup",
+   "need": "note.send",
+   "config": {"use":{"note.send":"a"},"policy":{"deadlineMs":50}},
+   "input": {"text":"hi"},
+   "deadlineMs": 500,
+   "secretMs": 75,
+   "script": [{"status":200,"json":{"ok":true,"id":"1"}}],
+   "expect": {"hosts":["a"],"timeoutsMs":[425],"waits":[],"provider":"a","output":{"id":"1"}}
+  },
+  {
+   "name": "deadline: without a deadline each try still gets the full timeout",
+   "need": "note.send",
+   "config": {"use":{"note.send":"a"},"policy":{}},
+   "input": {"text":"hi"},
+   "script": [{"status":429,"json":{},"headers":{"Retry-After":"1"},"elapsedMs":29000},{"status":200,"json":{"ok":true,"id":"1"}}],
+   "expect": {"hosts":["a","a"],"timeoutsMs":[30000,30000],"waits":[1],"provider":"a","output":{"id":"1"}}
+  },
+  {
+   "name": "deadline: a read that exhausts the budget never tries another provider",
+   "need": "fact.get",
+   "config": {"use":{"fact.get":["a","b"]},"policy":{"deadlineMs":500}},
+   "input": {"text":"hi"},
+   "script": [{"transport":{"kind":"timeout","sent":true},"elapsedMs":500}],
+   "expect": {"hosts":["a"],"timeoutsMs":[500],"waits":[],"error":{"code":"timeout","outcome":"not_done"}}
+  },
+  {
+   "name": "deadline: no extra attempt after a wait runs late",
+   "need": "note.send",
+   "config": {"use":{"note.send":"idem"},"policy":{"deadlineMs":150}},
+   "input": {"text":"hi"},
+   "waitExtraMs": 40,
+   "script": [{"status":500,"json":{},"headers":{"Retry-After":"0.1"},"elapsedMs":10}],
+   "expect": {"hosts":["idem"],"timeoutsMs":[150],"waits":[0.1],"error":{"code":"timeout","outcome":"unknown"},"uncertainProvider":"idem"}
+  },
+  {
+   "name": "deadline: an earlier ambiguous write stays unknown after a refusal",
+   "need": "note.send",
+   "config": {"use":{"note.send":["a","b"]},"policy":{"onUncertain":"failover"}},
+   "input": {"text":"hi"},
+   "deadlineMs": 100,
+   "script": [{"status":500,"json":{},"elapsedMs":50},{"status":429,"json":{},"elapsedMs":50}],
+   "expect": {"hosts":["a","b"],"timeoutsMs":[100,50],"waits":[],"error":{"code":"timeout","outcome":"unknown"},"uncertainProvider":"a"}
+  },
+  {
+   "name": "deadline: a slow key lookup leaves no time to send",
+   "need": "note.send",
+   "config": {"use":{"note.send":["a","b"]},"policy":{"deadlineMs":40}},
+   "input": {"text":"hi"},
+   "secretMs": 40,
+   "script": [],
+   "expect": {"hosts":[],"timeoutsMs":[],"waits":[],"error":{"code":"timeout","outcome":"not_done"}}
+  },
+  {
+   "name": "deadline: skip a wait that would consume the budget",
+   "need": "note.send",
+   "config": {"use":{"note.send":["a","b"]},"policy":{"deadlineMs":600}},
+   "input": {"text":"hi"},
+   "script": [{"status":429,"json":{},"headers":{"Retry-After":"0.5"},"elapsedMs":100},{"status":200,"json":{"ok":true,"id":"1"}}],
+   "expect": {"hosts":["a","b"],"timeoutsMs":[600,500],"waits":[],"provider":"b","output":{"id":"1"}}
+  },
+  {
+   "name": "deadline: a wait exactly fills the remainder on a nonzero clock",
+   "need": "note.send",
+   "config": {"use":{"note.send":["a","b"]},"policy":{"deadlineMs":40}},
+   "input": {"text":"hi"},
+   "script": [{"status":429,"json":{},"headers":{"Retry-After":"0.02"},"elapsedMs":20},{"status":200,"json":{"ok":true,"id":"1"}}],
+   "expect": {"hosts":["a","b"],"timeoutsMs":[40,20],"waits":[],"provider":"b","output":{"id":"1"}}
+  },
+  {
+   "name": "deadline: a sent write can time out without a known result",
+   "need": "note.send",
+   "config": {"use":{"note.send":["a","b"]},"policy":{"deadlineMs":200,"onUncertain":"failover"}},
+   "input": {"text":"hi"},
+   "script": [{"transport":{"kind":"timeout","sent":true},"elapsedMs":200}],
+   "expect": {"hosts":["a"],"timeoutsMs":[200],"waits":[],"error":{"code":"timeout","outcome":"unknown"},"uncertainProvider":"a"}
+  },
+  {
+   "name": "deadline: reject a nonnumeric limit in need.json",
+   "need": "note.send",
+   "config": {"use":{"note.send":"a"},"policy":{"deadlineMs":true}},
+   "input": {"text":"hi"},
+   "script": [],
+   "expect": {"hosts":[],"timeoutsMs":[],"waits":[],"error":{"code":"bad_config","outcome":"not_done"}}
+  },
+  {
+   "name": "deadline: reject a negative call limit",
+   "need": "note.send",
+   "config": {"use":{"note.send":"a"},"policy":{}},
+   "input": {"text":"hi"},
+   "deadlineMs": -1,
+   "script": [],
+   "expect": {"hosts":[],"timeoutsMs":[],"waits":[],"error":{"code":"invalid_input","outcome":"not_done"}}
   }
  ],
  "generation": [

@@ -15,11 +15,24 @@ SUITE = json.loads((ROOT / "conformance/policy.json").read_text("utf-8"))
 @pytest.mark.parametrize("c", SUITE["cases"], ids=lambda c: c["name"])
 def test_policy(c):
     seen, waits, script = [], [], list(c["script"])
+    elapsed = 100_000.0
+
+    def wait(seconds):
+        nonlocal elapsed
+        waits.append(seconds)
+        elapsed += seconds * 1000 + c.get("waitExtraMs", 0)
+
+    def secret(name):
+        nonlocal elapsed
+        elapsed += c.get("secretMs", 0)
+        return secrets.get(name)
 
     def http(**req):
+        nonlocal elapsed
         seen.append(req)
         assert script, "sent more requests than expected"
         r = script.pop(0)
+        elapsed += r.get("elapsedMs", 0)
         if "transport" in r:
             raise TransportError(r["transport"]["kind"], "x", r["transport"]["sent"])
         return {"status": r["status"], "headers": r.get("headers", {}), "text": json.dumps(r["json"])}
@@ -28,8 +41,11 @@ def test_policy(c):
     x = c["expect"]
     result = error = None
     try:
-        n = Need(registry=SUITE["registry"], config=c["config"], secret=secrets.get, transports={"http": http}, wait=waits.append)
-        result = n.call(c["need"], c["input"], **({"idempotency_key": c["idempotencyKey"]} if "idempotencyKey" in c else {}))
+        n = Need(registry=SUITE["registry"], config=c["config"], secret=secret, transports={"http": http}, wait=wait, now=lambda: elapsed / 1000)
+        options = {"idempotency_key": c["idempotencyKey"]} if "idempotencyKey" in c else {}
+        if "deadlineMs" in c:
+            options["deadline_ms"] = c["deadlineMs"]
+        result = n.call(c["need"], c["input"], **options)
     except NeedError as e:
         error = e
     assert [urlsplit(r["url"]).hostname.split(".")[0] for r in seen] == x["hosts"]
@@ -45,6 +61,11 @@ def test_policy(c):
         assert [json.loads(r["body"])["to"] for r in seen] == x["to"]
     if "waits" in x:
         assert waits == x["waits"]
+    if "timeoutsMs" in x:
+        assert [r["timeout"] * 1000 for r in seen] == pytest.approx(x["timeoutsMs"])
+        assert len((error or result).attempts) == len(seen)
+    if "uncertainProvider" in x:
+        assert error.provider == x["uncertainProvider"]
     keys = [r["headers"].get("idempotency-key") for r in seen]
     if x.get("sameKey"):
         assert keys[0] and len(set(keys)) == 1

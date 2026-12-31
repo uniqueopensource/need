@@ -29,7 +29,8 @@ Run `need doctor` to see which contacts have no address for a provider in `use`.
 
 | Name | Default | |
 |---|---|---|
-| `timeoutMs` | 30000 | 120000 for `text.generate`, 60000 for `text.embed` |
+| `timeoutMs` | 30000 | Per try. 120000 for `text.generate`, 60000 for `text.embed` |
+| `deadlineMs` | none | One time limit for the whole call, including retries and changes of provider |
 | `retries` | 2 | Extra tries with the same provider |
 | `maxRetryAfterMs` | 10000 | A longer wait goes to the next provider instead |
 | `maxBytes` | 5000000 | Largest reply |
@@ -37,6 +38,16 @@ Run `need doctor` to see which contacts have no address for a provider in `use`.
 | `onUncertain` | `"stop"` | `"failover"` tries the next provider after an unclear write. **It can send twice.** Money ignores it |
 
 You can set any of these for one call: `need(name, input, { timeoutMs: 5000 })`, or `need(name, input, timeout_ms=5000)` in Python.
+
+### Limit the whole call
+
+Set `policy.deadlineMs` in `need.json`, or override it for one call with `{ deadlineMs: 5000 }` in JavaScript or `deadline_ms=5000` in Python. Use a whole number of milliseconds from 1 to 2147483647.
+
+For example, with a 5 second deadline and a 3 second timeout, a first try that takes 2 seconds and a retry wait of 1 second leave at most 2 seconds for the next request. Need skips a wait that would use up the remaining time. It may still try another provider if the outcome allows it and there is time left.
+
+Once time runs out, Need starts no more tries. A deadline error has code `timeout`. Check `outcome` before retrying a write. If it may have reached a provider, the outcome stays `unknown`.
+
+Custom transports must respect the timeout passed to them. Time spent getting keys counts too. Python cannot interrupt a blocking key lookup, so give that lookup its own timeout.
 
 ## Keys
 

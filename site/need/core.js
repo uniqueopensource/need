@@ -5,7 +5,8 @@ import { httpTransport } from "./http.js";
 
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)$/i;
 const DEFAULTS = { timeoutMs: 30_000, retries: 2, maxRetryAfterMs: 10_000, maxBytes: 5_000_000, breakerFailures: 5, breakerMs: 30_000, onUncertain: "stop" };
-const POLICY_KEYS = new Set(Object.keys(DEFAULTS));
+const POLICY_KEYS = new Set([...Object.keys(DEFAULTS), "deadlineMs"]);
+const validDeadline = (ms) => Number.isInteger(ms) && ms > 0 && ms <= 2_147_483_647;
 const CONFIG_KEYS = new Set(["$schema", "use", "defaults", "providers", "aliases", "policy", "allow", "registry"]);
 const CALL_KEYS = new Set(["provider", "idempotencyKey", "signal", ...POLICY_KEYS]);
 const TRANSIENT = new Set(["timeout", "network", "provider_error", "rate_limited"]);
@@ -20,17 +21,29 @@ const cancelled = (details, outcome = "not_done") => new NeedError("cancelled", 
 function checkAbort(signal, details, outcome) {
   if (signal?.aborted) throw cancelled(details, outcome);
 }
-// Race non-side-effecting preparation and waits; always remove the listener.
-async function untilAbort(signal, run, details, outcome) {
+// A call deadline stops failover, unlike an individual transport timeout.
+class CallTimeout extends NeedError {
+  constructor(details, outcome) {
+    super("timeout", "the call deadline expired", { ...details, outcome });
+  }
+}
+
+// Race only preparation and waits. The transport must report whether a write was sent.
+async function untilStopped(signal, ms, run, details, outcome) {
   checkAbort(signal, details, outcome);
-  if (!signal) return run();
-  let abort;
+  if (ms <= 0) throw new CallTimeout(details, outcome);
+  if (!signal && ms === Infinity) return run();
+  let timer, abort;
   const stopped = new Promise((_, reject) => {
     abort = () => reject(cancelled(details, outcome));
-    signal.addEventListener("abort", abort, { once: true });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (ms !== Infinity) timer = setTimeout(() => reject(new CallTimeout(details, outcome)), ms);
   });
   try { return await Promise.race([stopped, run()]); }
-  finally { signal.removeEventListener("abort", abort); }
+  finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 
 // Rank nearby need names by edit distance; do not suggest unrelated names.
@@ -59,6 +72,7 @@ export function checkConfig(config, registry) {
   const bad = (m) => { throw new NeedError("bad_config", m); };
   for (const k of Object.keys(config)) if (!CONFIG_KEYS.has(k)) bad(`need.json has an unknown setting "${k}"`);
   for (const k of Object.keys(config.policy ?? {})) if (!POLICY_KEYS.has(k)) bad(`need.json policy has an unknown setting "${k}"`);
+  if (has(config.policy, "deadlineMs") && !validDeadline(config.policy.deadlineMs)) bad("need.json policy.deadlineMs must be an integer from 1 to 2147483647");
   for (const [name, use] of Object.entries(config.use ?? {})) {
     if (!has(registry.needs, name)) bad(`need.json uses "${name}", which is not a known need`);
     const list = [].concat(use);
@@ -129,20 +143,26 @@ export class Need {
   /** Do it, and return { output, provider, attempts, durationMs }. */
   async call(name, input = {}, options = {}) {
     const started = this.now();
-    const { signal } = options;
-    const { def, value, candidates, policy } = await untilAbort(signal, () => this.#prepare(name, input, options), { need: name });
+    const { signal, deadlineMs = this.config.policy?.deadlineMs } = options;
+    if (deadlineMs !== undefined && !validDeadline(deadlineMs)) throw new NeedError("invalid_input", "deadlineMs must be an integer from 1 to 2147483647", { need: name });
+    // Retry-After dates use wall time. Measure a call's budget with a monotonic clock.
+    const clock = this.now === Date.now ? () => performance.now() : this.now;
+    const end = deadlineMs === undefined ? undefined : clock() + deadlineMs;
+    const left = () => end === undefined ? Infinity : end - clock();
+    const { def, value, candidates, policy } = await untilStopped(signal, left(), () => this.#prepare(name, input, options), { need: name });
     const attempts = [];
     const key = options.idempotencyKey ?? (def.effect === "read" ? undefined : globalThis.crypto.randomUUID());
-    let last, unclear;
+    let last, unclear, stopped = false;
     const usable = candidates.filter((id) => !this.#isOpen(healthKey(id, def.id)));
     for (const id of usable.length ? usable : candidates) {
       try {
-        const output = await this.#tryProvider(def, id, value, { policy, key, attempts, signal });
+        const output = await this.#tryProvider(def, id, value, { policy, key, attempts, signal, left });
         return { output, provider: id, attempts, durationMs: this.now() - started };
       } catch (err) {
         if (!(err instanceof NeedError)) throw err;
         last = err;
-        if (err.code === "cancelled") {
+        if (err.code === "cancelled" || err instanceof CallTimeout) {
+          stopped = true;
           if (unclear) { err.outcome = "unknown"; err.provider = unclear.provider; }
           break;
         }
@@ -151,11 +171,11 @@ export class Need {
         if (def.effect === "write" && err.outcome !== "not_done" && !(err.outcome === "unknown" && policy.onUncertain === "failover")) break;
       }
     }
-    last = last?.code === "cancelled" ? last : unclear ?? last;
+    if (!stopped) last = unclear ?? last;
     last.attempts = attempts;
     if (last.outcome === "unknown") {
       last.message += `. It may already have been done, so check ${last.provider} before you try again`;
-    } else if (last.code !== "cancelled" && candidates.length > 1 && last.outcome === "not_done") {
+    } else if (!stopped && candidates.length > 1 && last.outcome === "not_done") {
       const tried = [...new Map(attempts.map((a) => [a.provider, a.code])).entries()].map(([p, c]) => `${p}: ${c}`).join(", ");
       throw new NeedError("all_failed", `no provider could do "${name}" (${tried}). Last problem: ${last.message}`, { need: name, provider: last.provider, status: last.status, attempts });
     }
@@ -351,10 +371,11 @@ export class Need {
     return { kind: "http", method: r.method ?? "POST", url: url.href, headers, ...(body !== undefined ? { body } : {}) };
   }
 
-  async #tryProvider(def, id, input, { policy, key, attempts, signal }) {
+  async #tryProvider(def, id, input, { policy, key, attempts, signal, left }) {
     const details = { need: def.id, provider: id };
     let built;
-    try { built = this.#build(def, id, input, key, await untilAbort(signal, () => this.#credentials(def, id), details)); } catch (err) {
+    try { built = this.#build(def, id, input, key, await untilStopped(signal, left(), () => this.#credentials(def, id), details)); } catch (err) {
+      if (err instanceof CallTimeout) throw err;
       if (err instanceof NeedError) this.#record(attempts, { need: def.id, provider: id, code: err.code, durationMs: 0 });
       throw err;
     }
@@ -362,10 +383,13 @@ export class Need {
     let maybeDone = false;
     for (let n = 0; ; n++) {
       const t0 = this.now();
+      const remaining = left();
+      if (remaining <= 0) throw new CallTimeout(details, maybeDone ? "unknown" : "not_done");
+      const timeoutMs = remaining < policy.timeoutMs ? remaining : policy.timeoutMs;
       let failure;
       try {
         checkAbort(signal, details, maybeDone ? "unknown" : "not_done");
-        const output = await this.#once(def, built, policy, details, signal);
+        const output = await this.#once(def, built, timeoutMs, policy.maxBytes, details, signal);
         this.#record(attempts, { need: def.id, provider: id, code: "ok", durationMs: this.now() - t0 });
         this.health.delete(health);
         return output;
@@ -380,22 +404,24 @@ export class Need {
       // One unclear attempt stays unclear, even when a later attempt is plainly refused.
       if (maybeDone && failure.outcome === "not_done") failure.outcome = "unknown";
       if (signal?.aborted && failure.code !== "cancelled") throw cancelled(details, failure.outcome);
+      if (failure.code === "cancelled" || failure.outcome === "done") throw failure;
+      if (left() <= 0) throw new CallTimeout(details, failure.outcome);
 
       const safe = def.effect === "read" || failure.outcome === "not_done" || Boolean(built.how.idempotencyHeader);
       const delay = failure.retryAfterMs ?? Math.min(5000, 250 * 2 ** n) * (0.5 + this.random() / 2);
-      if (!TRANSIENT.has(failure.code) || !safe || n >= policy.retries || delay > policy.maxRetryAfterMs) throw failure;
-      if (signal && this.wait === sleep) {
+      if (!TRANSIENT.has(failure.code) || !safe || n >= policy.retries || delay > policy.maxRetryAfterMs || delay >= left()) throw failure;
+      if ((signal || remaining !== Infinity) && this.wait === sleep) {
         let timer;
         try {
-          await untilAbort(signal, () => new Promise((r) => { timer = setTimeout(r, delay); }), details, maybeDone ? "unknown" : "not_done");
+          await untilStopped(signal, left(), () => new Promise((r) => { timer = setTimeout(r, delay); }), details, failure.outcome);
         } finally { clearTimeout(timer); }
       } else {
-        await untilAbort(signal, () => this.wait(delay), details, maybeDone ? "unknown" : "not_done");
+        await untilStopped(signal, left(), () => this.wait(delay), details, failure.outcome);
       }
     }
   }
 
-  async #once(def, { how, ctx, request, hidden }, policy, details, signal) {
+  async #once(def, { how, ctx, request, hidden }, timeoutMs, maxBytes, details, signal) {
     const { kind, ...req } = request;
     const fail = (code, message, extra) => {
       const e = new NeedError(code, redact(message, hidden), { ...details, ...extra });
@@ -405,7 +431,7 @@ export class Need {
     if (!this.transports[kind]) throw fail("not_allowed", `${details.provider} needs the "${kind}" transport, which is not available here`);
     let res;
     try {
-      res = await this.transports[kind]({ ...req, timeoutMs: policy.timeoutMs, maxBytes: policy.maxBytes, ...(signal ? { signal } : {}) });
+      res = await this.transports[kind]({ ...req, timeoutMs, maxBytes, ...(signal ? { signal } : {}) });
     } catch (err) {
       if (!(err instanceof TransportError)) throw err;
       const code = err.kind === "cancelled" ? "cancelled" : err.kind === "timeout" ? "timeout" : err.kind === "too_large" ? "bad_output" : "network";

@@ -79,6 +79,11 @@ def test_timeout(serve):
     fails(lambda: chat(url, timeoutMs=80)("message.send", HI), "timeout", "unknown")
 
 
+def test_call_deadline_limits_a_pending_write(serve):
+    url = serve(lambda h, b: time.sleep(0.5))
+    fails(lambda: chat(url)("message.send", HI, deadline_ms=100), "timeout", "unknown")
+
+
 def test_slow_drip_also_times_out(serve):
     def drip(h, b):
         h.send_response(200)

@@ -1,0 +1,133 @@
+{
+  "$schema": "../schema/provider.schema.json",
+  "name": "Microsoft Translator",
+  "docs": "https://learn.microsoft.com/en-us/azure/ai-services/translator/text-translation/reference/v3/translate",
+  "checked": {
+    "docs": "2026-12-31"
+  },
+  "hosts": [
+    "api.cognitive.microsofttranslator.com"
+  ],
+  "secrets": {
+    "MICROSOFT_TRANSLATOR_KEY": {
+      "description": "Translator resource key"
+    }
+  },
+  "settings": {
+    "region": {
+      "description": "Azure region for regional or multi-service resources. Omit for a global Translator resource."
+    }
+  },
+  "implements": {
+    "text.translate": {
+      "request": {
+        "url": "https://api.cognitive.microsofttranslator.com/translate",
+        "query": {
+          "api-version": "3.0",
+          "from": "{{input.from}}",
+          "to": "{{input.to}}"
+        },
+        "headers": {
+          "ocp-apim-subscription-key": "{{secret.MICROSOFT_TRANSLATOR_KEY}}",
+          "ocp-apim-subscription-region": "{{settings.region}}"
+        },
+        "json": [
+          {
+            "Text": "{{input.text}}"
+          }
+        ]
+      },
+      "errors": {
+        "message": "{{body.error.message}}"
+      },
+      "output": {
+        "text": "{{body.0.translations.0.text}}",
+        "detected": "{{body.0.detectedLanguage.language}}"
+      },
+      "tests": [
+        {
+          "input": {
+            "text": "Hello, what is your name?",
+            "to": "zh-Hans"
+          },
+          "secrets": {
+            "MICROSOFT_TRANSLATOR_KEY": "example-key"
+          },
+          "request": {
+            "url": "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans",
+            "headers": {
+              "ocp-apim-subscription-key": "example-key"
+            },
+            "json": [
+              {
+                "Text": "Hello, what is your name?"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "json": [
+              {
+                "detectedLanguage": {
+                  "language": "en",
+                  "score": 1
+                },
+                "translations": [
+                  {
+                    "text": "你好, 你叫什么名字？",
+                    "to": "zh-Hans"
+                  }
+                ]
+              }
+            ]
+          },
+          "output": {
+            "text": "你好, 你叫什么名字？",
+            "detected": "en"
+          }
+        },
+        {
+          "input": {
+            "text": "Hello, what is your name?",
+            "from": "en",
+            "to": "zh-Hans"
+          },
+          "settings": {
+            "region": "eastus"
+          },
+          "secrets": {
+            "MICROSOFT_TRANSLATOR_KEY": "example-key"
+          },
+          "request": {
+            "url": "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=en&to=zh-Hans",
+            "headers": {
+              "ocp-apim-subscription-key": "example-key",
+              "ocp-apim-subscription-region": "eastus"
+            },
+            "json": [
+              {
+                "Text": "Hello, what is your name?"
+              }
+            ]
+          },
+          "response": {
+            "status": 200,
+            "json": [
+              {
+                "translations": [
+                  {
+                    "text": "你好, 你叫什么名字？",
+                    "to": "zh-Hans"
+                  }
+                ]
+              }
+            ]
+          },
+          "output": {
+            "text": "你好, 你叫什么名字？"
+          }
+        }
+      ]
+    }
+  }
+}

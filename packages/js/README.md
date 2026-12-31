@@ -150,7 +150,7 @@ The agent gets one short tool for each job you set up, not hundreds of endpoints
 | [`sms.send`](https://uniqueoss.com/need/services/sms-send) | Send a text message to a phone | Plivo ✓, Twilio, Vonage |
 | [`text.embed`](https://uniqueoss.com/need/services/text-embed) | Turn text into vectors | Mistral, Ollama (on your computer), OpenAI |
 | [`text.generate`](https://uniqueoss.com/need/services/text-generate) | Write text with an AI model | Anthropic, DeepSeek, Google Gemini ✓, Groq, Mistral, Ollama (on your computer), OpenAI, OpenRouter |
-| [`text.translate`](https://uniqueoss.com/need/services/text-translate) | Translate text | DeepL ✓, Google Cloud Translation, LibreTranslate |
+| [`text.translate`](https://uniqueoss.com/need/services/text-translate) | Translate text | DeepL ✓, Google Cloud Translation, LibreTranslate, Microsoft Translator ✓ |
 | [`weather.now`](https://uniqueoss.com/need/services/weather-now) | Get the current weather at a place | Open-Meteo, OpenWeather |
 | [`web.search`](https://uniqueoss.com/need/services/web-search) | Search the web | Brave Search, Exa ✓, SearXNG (your own server), Serper, Tavily ✓ |
 

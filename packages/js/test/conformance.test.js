@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Need } from "../src/core.js";
@@ -83,6 +83,17 @@ test("local registry: a missing folder fails, an empty one works", (t) => {
   assert.throws(() => loadRegistry({ config, dir }), { name: "NeedError", ...missing });
   mkdirSync(join(dir, folder));
   assert.deepEqual(loadRegistry({ config, dir }), loadRegistry({ dir }));
+});
+
+test("local registry: report bad references and dropped inputs", (t) => {
+  const { folder, invalidProvider, problems } = suite.localRegistry;
+  const dir = mkdtempSync(join(tmpdir(), "need-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, folder));
+  const file = join(folder, "mine.json");
+  writeFileSync(join(dir, file), JSON.stringify(invalidProvider));
+  const config = { registry: { local: [folder] } };
+  assert.throws(() => loadRegistry({ config, dir }), { code: "bad_config", message: file + ": " + problems.join("; ") });
 });
 
 for (const c of suite.suggestions) {

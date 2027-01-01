@@ -139,6 +139,38 @@ def _parse(expr: str) -> tuple[str, list[tuple[str, str | None]]]:
     return path, filters
 
 
+def references(node: Any) -> list[str]:
+    """Collect template paths in first-use order, including paths read by filters."""
+    paths: dict[str, None] = {}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, str):
+            for match in EXPR.finditer(value):
+                path, filters = _parse(match[1])
+                paths[path] = None
+                for name, arg in filters:
+                    if name in ("get", "else") and arg:
+                        paths[arg] = None
+                    if name not in ("default", "else") and name not in FILTERS:
+                        raise TemplateError(f'unknown filter "{name}"')
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key in ("$if", "$each", "$where"):
+                    if key == "$where":
+                        item = item.get("path") if isinstance(item, dict) else None
+                    if not isinstance(item, str):
+                        raise TemplateError(f"{key} needs a path")
+                    paths[item] = None
+                elif key != "$join":
+                    visit(item)
+
+    visit(node)
+    return list(paths)
+
+
 def _evaluate(expr: str, ctx: Any) -> Any:
     path, filters = _parse(expr)
     v = lookup(ctx, path)

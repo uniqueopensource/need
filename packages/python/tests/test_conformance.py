@@ -95,6 +95,22 @@ def test_local_registry_folder(tmp_path):
     assert load_registry(config, tmp_path) == load_registry({}, tmp_path)
 
 
+def test_local_registry_reports_bad_references_and_dropped_inputs(tmp_path):
+    case = SUITE["localRegistry"]
+    file = Path(case["folder"]) / "mine.json"
+    (tmp_path / file.parent).mkdir()
+    (tmp_path / file).write_text(json.dumps(case["invalidProvider"]), encoding="utf-8")
+    with pytest.raises(NeedError) as e:
+        load_registry({"registry": {"local": [case["folder"]]}}, tmp_path)
+    assert e.value.code == "bad_config"
+    assert e.value.message == f"{file}: {'; '.join(case['problems'])}"
+
+
+def test_local_registry_accepts_all_bundled_providers():
+    registry = load_registry({"registry": {"local": ["registry/providers"]}}, ROOT)
+    assert registry["providers"] == REGISTRY["providers"]
+
+
 @pytest.mark.parametrize("c", SUITE["suggestions"], ids=lambda c: c["need"])
 def test_suggestions(c):
     registry = {"needs": {name: SUITE["registry"]["needs"]["note.send"] for name in c["names"]}, "providers": {}}

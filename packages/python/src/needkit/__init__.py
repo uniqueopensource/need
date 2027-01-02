@@ -12,6 +12,7 @@ from typing import Any
 
 from .core import Need, Result
 from .errors import NeedError, TransportError
+from .lint import lint_provider
 from .schema import validate
 
 __all__ = ["Need", "NeedError", "Result", "TransportError", "aneed", "create_need", "need"]
@@ -62,11 +63,13 @@ def load_registry(config: dict[str, Any], folder: Path) -> dict[str, Any]:
             raise NeedError("bad_config", f'cannot read local provider folder "{local}"') from e
         for file in files:
             p = _read(file)
-            p.pop("$schema", None)
+            if isinstance(p, dict):
+                p.pop("$schema", None)
             problems = validate(bundle["schemas"]["provider"], p, file.stem)
-            problems += [f'there is no need called "{n}"' for n in p.get("implements", {}) if n not in bundle["needs"]]
+            if not problems:
+                problems = lint_provider(file.stem, p, bundle["needs"])
             if problems:
-                raise NeedError("bad_config", f"{file}: {'; '.join(problems)}")
+                raise NeedError("bad_config", f"{Path(local) / file.name}: {'; '.join(problems)}")
             bundle["providers"][file.stem] = p
     return bundle
 

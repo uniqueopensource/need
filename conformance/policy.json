@@ -2255,7 +2255,28 @@
    "code": "bad_config",
    "outcome": "not_done",
    "message": "cannot read local provider folder \"./custom providers\""
-  }
+  },
+  "invalidProvider": {
+   "name": "Mine",
+   "docs": "https://example.com",
+   "implements": {
+    "message.send": {
+     "ignores": ["to"],
+     "request": {
+      "url": "https://example.com/send",
+      "headers": {"authorization": "Bearer {{secret.TOKEN}}"},
+      "json": {"message": "{{input.txet}}", "channel": "{{settings.channel}}"}
+     },
+     "tests": [{"input": {"text": "hi"}, "request": {"json": {"message": "hi"}}, "response": {"status": 200}, "output": {}}]
+    }
+   }
+  },
+  "problems": [
+   "mine message.send: the secret \"TOKEN\" is not declared",
+   "mine message.send: the need has no input \"txet\"",
+   "mine message.send: the setting \"channel\" is not declared",
+   "mine message.send: never uses the input \"text\". Send it, or list it in ignores"
+  ]
  },
  "suggestions": [
   {

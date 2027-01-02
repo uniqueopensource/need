@@ -1,0 +1,112 @@
+{
+  "$schema": "../schema/provider.schema.json",
+  "name": "Zulip",
+  "docs": "https://zulip.com/api/send-message",
+  "secrets": {
+    "ZULIP_BOT_EMAIL": {
+      "description": "Bot email address"
+    },
+    "ZULIP_API_KEY": {
+      "description": "Bot API key"
+    }
+  },
+  "settings": {
+    "baseUrl": {
+      "description": "Your Zulip server",
+      "required": true,
+      "url": true
+    },
+    "topic": {
+      "description": "Topic to post in. Pass the channel name as to.",
+      "required": true
+    }
+  },
+  "implements": {
+    "message.send": {
+      "requires": [
+        "to"
+      ],
+      "request": {
+        "url": "{{settings.baseUrl}}/api/v1/messages",
+        "basic": {
+          "user": "{{secret.ZULIP_BOT_EMAIL}}",
+          "password": "{{secret.ZULIP_API_KEY}}"
+        },
+        "form": {
+          "type": "stream",
+          "to": "{{input.to}}",
+          "topic": "{{settings.topic}}",
+          "content": "{{input.text}}"
+        }
+      },
+      "success": {
+        "path": "body.result",
+        "equals": "success"
+      },
+      "errors": {
+        "message": "{{body.msg}}"
+      },
+      "output": {
+        "id": "{{body.id | string}}"
+      },
+      "tests": [
+        {
+          "settings": {
+            "baseUrl": "https://chat.example.com",
+            "topic": "Builds"
+          },
+          "secrets": {
+            "ZULIP_BOT_EMAIL": "bot@example.com",
+            "ZULIP_API_KEY": "test-key"
+          },
+          "input": {
+            "to": "Engineering",
+            "text": "Tests passed"
+          },
+          "request": {
+            "url": "https://chat.example.com/api/v1/messages",
+            "headers": {
+              "authorization": "Basic Ym90QGV4YW1wbGUuY29tOnRlc3Qta2V5"
+            },
+            "form": {
+              "type": "stream",
+              "to": "Engineering",
+              "topic": "Builds",
+              "content": "Tests passed"
+            }
+          },
+          "response": {
+            "status": 200,
+            "json": {
+              "result": "success",
+              "msg": "",
+              "id": 42
+            }
+          },
+          "output": {
+            "id": "42"
+          }
+        },
+        {
+          "settings": {
+            "baseUrl": "https://chat.example.com",
+            "topic": "Builds"
+          },
+          "input": {
+            "to": "nonexistent",
+            "text": "Tests passed"
+          },
+          "response": {
+            "status": 400,
+            "json": {
+              "result": "error",
+              "code": "STREAM_DOES_NOT_EXIST",
+              "msg": "Channel 'nonexistent' does not exist"
+            }
+          },
+          "error": "rejected"
+        }
+      ]
+    }
+  }
+}

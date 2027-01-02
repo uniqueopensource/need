@@ -20,6 +20,8 @@ HELP = """need - ask for a result, not an API
   need call <need> key=value ...     Do it. Add --provider <id> to pick one
 
 Use --idempotency-key <key> with plan or call to reuse a key for the same operation.
+With plan or call, use text=@mail.txt for a UTF-8 file or text=@- for standard input.
+Double the first @ for literal text (to=@@channel sends @channel). Values in --json stay literal.
 For long or typed values use --json '{"amount": 500}'. Add --verbose to see each attempt."""
 
 
@@ -64,10 +66,28 @@ def read_input(definition: dict[str, Any], pairs: list[str], raw_json: str | Non
         if not isinstance(parsed, dict):
             raise usage("--json must be an object")
         value = parsed
+    stdin: bytes | None = None
     for pair in pairs:
         k, sep, raw = pair.partition("=")
         if not sep or not k:
             raise usage(f'"{pair}" must look like key=value')
+        if raw.startswith("@@"):
+            raw = raw[1:]
+        elif raw.startswith("@") and len(raw) > 1:
+            path = raw[1:]
+            try:
+                if path == "-":
+                    if stdin is None:
+                        stdin = sys.stdin.buffer.read()
+                    data = stdin
+                else:
+                    data = Path(path).read_bytes()
+                raw = data.decode("utf-8-sig")
+            except FileNotFoundError as e:
+                raise usage(f'file "{path}" not found for {k}. Use @@ for a literal @') from e
+            except (OSError, UnicodeError) as e:
+                source = "standard input" if path == "-" else f'file "{path}"'
+                raise usage(f"cannot read {source} as UTF-8 for {k}. Use @@ for a literal @") from e
         kind = definition.get("input", {}).get("properties", {}).get(k, {}).get("type")
         if kind in ("number", "integer"):
             try:

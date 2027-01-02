@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, lstatSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { buffer } from "node:stream/consumers";
 import { createInterface } from "node:readline/promises";
 import { basename, join } from "node:path";
 import { createNeed, loadConfig, loadRegistry, updateRegistry, newKeys, signBytes, readJson } from "../src/node.js";
@@ -29,6 +30,8 @@ Registry
 
 Use --format json with list or doctor for machine-readable status.
 Use --idempotency-key <key> with plan or call to reuse a key for the same operation.
+With plan or call, use text=@mail.txt for a UTF-8 file or text=@- for standard input.
+Double the first @ for literal text (to=@@channel sends @channel). Values in --json stay literal.
 For long or typed values use --json '{"amount": 500}'. Add --verbose to see each attempt.`;
 
 const out = (s = "") => process.stdout.write(`${s}\n`);
@@ -55,7 +58,8 @@ function parseArgs(argv) {
 }
 
 /** Read key=value pairs, using the need's own types. */
-function readInput(def, pairs, json) {
+async function readInput(def, pairs, json) {
+  let stdin;
   let input = {};
   if (json) {
     try { input = JSON.parse(json); } catch (e) { throw usage(`--json is not valid JSON: ${e.message}`); }
@@ -64,7 +68,20 @@ function readInput(def, pairs, json) {
   for (const p of pairs) {
     const i = p.indexOf("=");
     if (i < 1) throw usage(`"${p}" must look like key=value`);
-    const [k, raw] = [p.slice(0, i), p.slice(i + 1)];
+    const k = p.slice(0, i);
+    let raw = p.slice(i + 1);
+    if (raw.startsWith("@@")) raw = raw.slice(1);
+    else if (raw.startsWith("@") && raw.length > 1) {
+      const path = raw.slice(1);
+      try {
+        const bytes = path === "-" ? (stdin ??= await buffer(process.stdin)) : readFileSync(path);
+        raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch (e) {
+        if (e.code === "ENOENT") throw usage(`file "${path}" not found for ${k}. Use @@ for a literal @`);
+        const source = path === "-" ? "standard input" : `file "${path}"`;
+        throw usage(`cannot read ${source} as UTF-8 for ${k}. Use @@ for a literal @`);
+      }
+    }
     const type = def?.input.properties[k]?.type;
     if (type === "integer" || type === "number") input[k] = raw.trim() !== "" && Number.isFinite(Number(raw)) ? Number(raw) : raw;
     else if (type === "array") input[k] = [].concat(input[k] ?? [], raw);
@@ -203,7 +220,8 @@ const commands = {
   async plan({ rest: [id, ...pairs], flags }) {
     if (!id) throw usage("usage: need plan <need> key=value ...");
     const n = createNeed();
-    for (const p of await n.plan(id, readInput(n.registry.needs[id], pairs, flags.json), { provider: flags.provider, idempotencyKey: flags.idempotencyKey })) {
+    const input = await readInput(n.registry.needs[id], pairs, flags.json);
+    for (const p of await n.plan(id, input, { provider: flags.provider, idempotencyKey: flags.idempotencyKey })) {
       if (!p.ready) { out(`${p.provider}: not ready. ${p.problem}\n`); continue; }
       const r = p.request;
       out(`${p.provider}: ${r.kind === "http" ? `${r.method} ${r.url}` : r.command.join(" ")}`);
@@ -217,7 +235,8 @@ const commands = {
   async call({ rest: [id, ...pairs], flags }) {
     if (!id) throw usage("usage: need call <need> key=value ...");
     const n = createNeed({ onEvent: flags.verbose ? (e) => process.stderr.write(`${e.provider}: ${e.code}${e.status ? ` (${e.status})` : ""} ${e.durationMs} ms\n`) : undefined });
-    const r = await n.call(id, readInput(n.registry.needs[id], pairs, flags.json), { provider: flags.provider, idempotencyKey: flags.idempotencyKey });
+    const input = await readInput(n.registry.needs[id], pairs, flags.json);
+    const r = await n.call(id, input, { provider: flags.provider, idempotencyKey: flags.idempotencyKey });
     out(JSON.stringify(r.output, null, 2));
   },
   async check({ rest }) {

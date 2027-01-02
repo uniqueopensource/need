@@ -109,4 +109,6 @@ except NeedError as e:
         print("Check first, it may have been sent:", e)
 ```
 
+For a complete example, [report a failed GitHub Actions build to Slack with Telegram as a backup](https://github.com/uniqueopensource/need/tree/main/examples/failed-build). The example includes a dry run with dummy keys.
+
 Next, read [how Need decides what is safe](how-it-works.md), or see [every setting](settings.md).

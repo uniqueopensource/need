@@ -28,16 +28,16 @@ class CliTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if k not in keys and k != "NEED_CONFIG"}
         self.env["PYTHONPATH"] = str(SOURCE)
 
-    def run_cli(self, *args, javascript=False):
+    def run_cli(self, *args, javascript=False, stdin=None):
         command = ["node", str(CLI)] if javascript else [sys.executable, "-m", "needkit.cli"]
-        return subprocess.run([*command, *args], cwd=self.dir, env=self.env, capture_output=True, text=True, encoding="utf-8")
+        return subprocess.run([*command, *args], cwd=self.dir, env=self.env, input=stdin, capture_output=True, text=True, encoding="utf-8")
 
-    def equal_commands(self, *args, status=0):
-        python = self.run_cli(*args)
+    def equal_commands(self, *args, status=0, stdin=None):
+        python = self.run_cli(*args, stdin=stdin)
         self.assertEqual(python.returncode, status, python.stderr)
         # The Python tests also run on machines without Node.
         if shutil.which("node"):
-            javascript = self.run_cli(*args, javascript=True)
+            javascript = self.run_cli(*args, javascript=True, stdin=stdin)
             self.assertEqual(javascript.returncode, status, javascript.stderr)
             self.assertEqual(python.stdout, javascript.stdout)
         return python
@@ -68,6 +68,22 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("fake-secret", result.stdout)
         self.assertIn('"text":"a=b"', result.stdout)
         self.equal_commands("plan", "message.send", "--json", '{"to":"C1","text":"hello"}', "--provider", "slack")
+
+    def test_plan_input_sources(self):
+        self.env["SLACK_BOT_TOKEN"] = "fake-secret"
+        args = ("plan", "message.send", "--provider", "slack", "to=@@channel")
+        message = '@hello="world"\r\nsecond line\n'
+        (self.dir / "my mail.txt").write_bytes(message.encode("utf-8-sig"))
+        plan = self.equal_commands(*args, "text=@my mail.txt")
+        self.assertIn('"channel":"@channel"', plan.stdout)
+        self.assertIn('"text":' + json.dumps(message), plan.stdout)
+        shared = self.equal_commands("plan", "message.send", "--provider", "slack", "to=@-", "text=@-", stdin="C1")
+        self.assertIn('"channel":"C1"', shared.stdout)
+        self.assertIn('"text":"C1"', shared.stdout)
+        literal = self.equal_commands(*args, "--json", '{"text":"@missing.txt"}')
+        self.assertIn('"text":"@missing.txt"', literal.stdout)
+        (self.dir / "bad.txt").write_bytes(b"\xff")
+        self.assertIn("UTF-8", self.equal_commands(*args, "text=@bad.txt", status=2).stderr)
 
     def test_contact_providers(self):
         path = self.dir / "need.json"
@@ -150,6 +166,17 @@ class CliTests(unittest.TestCase):
         self.assertTrue(requests)
         self.assertTrue(all(r == {"channel": "C1", "text": "hello"} for r in requests))
         self.assertTrue(all(key is None for key in keys))
+
+        requests.clear()
+        missing = self.equal_commands("call", "message.send", "to=C1", "text=@missing.txt", status=2)
+        self.assertIn('file "missing.txt" not found for text', missing.stderr)
+        self.assertEqual(requests, [])
+        (self.dir / "mail.txt").write_bytes(b"one\r\ntwo\n")
+        self.equal_commands("call", "message.send", "to=C1", "text=@mail.txt")
+        self.equal_commands("call", "message.send", "to=@@channel", "text=@-", stdin="@from stdin")
+        count = 2 if shutil.which("node") else 1
+        self.assertEqual(requests, [{"channel": "C1", "text": "one\r\ntwo\n"}] * count
+                         + [{"channel": "@channel", "text": "@from stdin"}] * count)
 
         # A local provider that supports idempotency, using the same loopback server.
         provider = json.loads((ROOT / "registry/providers/mattermost.json").read_text(encoding="utf-8"))

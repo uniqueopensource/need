@@ -205,6 +205,28 @@ test("cli: init, doctor, plan and check", () => {
   s.implements["message.send"].request.json.text = "{{input.to}}"; writeFileSync(file, JSON.stringify(s));
   const bad = run(d, "check", file); assert.equal(bad.status, 1); assert.match(bad.stdout, /never uses the input "text"/);
 });
+test("cli: plan reads UTF-8 values once and leaves escaped and JSON values literal", (t) => {
+  const d = folder({ use: { "message.send": "slack" } }, "SLACK_BOT_TOKEN=fake-secret\n");
+  t.after(() => rmSync(d, { recursive: true, force: true }));
+  const message = '@hello="café"\r\nsecond line\n';
+  writeFileSync(join(d, "my mail.txt"), "\uFEFF" + message);
+  const args = ["plan", "message.send", "to=@@channel"];
+  const file = run(d, ...args, "text=@my mail.txt");
+  assert.equal(file.status, 0, file.stderr);
+  assert.ok(file.stdout.includes('"text":' + JSON.stringify(message)));
+  assert.ok(file.stdout.includes('"channel":"@channel"'));
+  const pipe = spawnSync(process.execPath, [CLI, ...args, "text=@-"], {
+    cwd: d, input: message, encoding: "utf8", env: CLEAN,
+  });
+  assert.equal(pipe.status, 0, pipe.stderr);
+  assert.equal(pipe.stdout, file.stdout);
+  const literal = run(d, ...args, "--json", '{"text":"@missing.txt"}');
+  assert.equal(literal.status, 0, literal.stderr);
+  assert.ok(literal.stdout.includes('"text":"@missing.txt"'));
+  const missing = run(d, ...args, "text=@missing.txt");
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /file "missing\.txt" not found for text/);
+});
 test("cli: --json must be an object before key=value pairs are added", () => {
   const d = folder();
   for (const json of ["null", "0", "5", '"text"', "[]", "false"]) {

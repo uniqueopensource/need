@@ -14,7 +14,6 @@ Need sends messages, emails and payment links through the services you choose.
 [![PyPI](https://img.shields.io/badge/PyPI-needkit-111111)](https://pypi.org/project/needkit/)
 [![License Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-111111)](https://github.com/uniqueopensource/need/blob/main/LICENSE)
 [![Docker pulls](https://img.shields.io/docker/pulls/uniqueoss/need?logo=docker&logoColor=white&label=docker%20pulls&color=2496ED)](https://hub.docker.com/r/uniqueoss/need)
-[![GitHub stars](https://img.shields.io/github/stars/uniqueopensource/need?logo=github&label=stars&color=F5B301)](https://github.com/uniqueopensource/need/stargazers)
 
 </div>
 

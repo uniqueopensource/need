@@ -13,7 +13,7 @@ from .core import Need
 
 HELP = """need - ask for a result, not an API
 
-  need list                          Show every need and its providers
+  need list [--keyless]              List providers, optionally only those needing no key
   need show <need>                   Show the inputs and outputs of a need
   need doctor                        Check need.json and show what is missing
   need plan <need> key=value ...     Show the request, but send nothing
@@ -37,7 +37,7 @@ def parse_args(argv: list[str]) -> tuple[list[str], dict[str, Any]]:
             break
         if not a.startswith("--"):
             rest.append(a)
-        elif a in ("--verbose", "--help", "--version"):
+        elif a in ("--verbose", "--help", "--version", "--keyless"):
             flags[a[2:]] = True
         elif a == "--idempotency-key":
             key = next(args, "")
@@ -83,11 +83,21 @@ def read_input(definition: dict[str, Any], pairs: list[str], raw_json: str | Non
     return value
 
 
-def list_needs(n: Need) -> None:
+def list_needs(n: Need, keyless: bool = False) -> None:
     needs, providers = n.registry["needs"], n.registry["providers"]
     width = max(map(len, needs))
     for name, definition in needs.items():
-        choices = ", ".join(k for k, p in providers.items() if name in p["implements"])
+        labels = []
+        for k, p in providers.items():
+            if name not in p["implements"] or (keyless and p.get("secrets")):
+                continue
+            request = p["implements"][name]["request"]
+            base = p.get("settings", {}).get("baseUrl", {}).get("default", "")
+            local = "exec" in request or "mcp" in request or base.startswith("http://localhost:")
+            labels.append(k + ("" if p.get("secrets") else " [no key]") + (" [local]" if local else ""))
+        if not labels:
+            continue
+        choices = ", ".join(labels)
         print(f'{name:<{width}}  {definition["title"]}\n{" " * width}  {choices}')
 
 
@@ -188,9 +198,11 @@ def main(argv: list[str] | None = None) -> int:
             raise usage(f'unknown command "{command}". Run: need help')
         if "idempotency_key" in flags and command not in ("plan", "call"):
             raise usage("--idempotency-key is only available for plan and call")
+        if flags.get("keyless") and command != "list":
+            raise usage("--keyless is only available for list")
         n = create_need(on_event=event if flags.get("verbose") and command == "call" else None)
         if command == "list":
-            list_needs(n)
+            list_needs(n, flags.get("keyless", False))
         elif command == "show":
             show(n, rest[0] if rest else None)
         elif command == "doctor":

@@ -12,7 +12,7 @@ const HELP = `need ${version} - ask for a result, not an API
 Use it
   need demo                          Watch a failover on this computer. No account needed
   need init [need[=provider] ...]               Create need.json and .env.example
-  need list                          Show every need and its providers
+  need list [--keyless]              List providers, optionally only those needing no key
   need show <need>                   Show the inputs and outputs of a need
   need doctor                        Check need.json and show what is missing
   need plan <need> key=value ...     Show the request, but send nothing
@@ -42,7 +42,7 @@ function parseArgs(argv) {
     if (a === "--") { rest.push(...argv.slice(i + 1)); break; }
     if (!a.startsWith("--")) { rest.push(a); continue; }
     const name = a.slice(2);
-    if (["verbose", "allow-money", "help", "version", "force"].includes(name)) flags[name] = true;
+    if (["verbose", "allow-money", "help", "version", "force", "keyless"].includes(name)) flags[name] = true;
     else if (name === "idempotency-key") {
       const key = argv[++i];
       if (!key?.trim() || key.startsWith("--")) throw usage("--idempotency-key needs a non-empty value");
@@ -73,6 +73,16 @@ function readInput(def, pairs, json) {
   return input;
 }
 
+function keyless(provider) {
+  return !Object.keys(provider.secrets ?? {}).length;
+}
+
+function label(id, provider, need) {
+  const request = provider.implements[need].request;
+  const local = request.exec || request.mcp || provider.settings?.baseUrl?.default?.startsWith("http://localhost:");
+  return id + (keyless(provider) ? " [no key]" : "") + (local ? " [local]" : "");
+}
+
 const commands = {
   async demo() { const { runDemo } = await import("../src/demo.js"); await runDemo({ registry: loadRegistry() }); },
   async list({ flags }) {
@@ -80,7 +90,10 @@ const commands = {
       const n = createNeed();
       const needs = [];
       for (const [need, definition] of Object.entries(n.registry.needs)) {
-        const providers = (await n.status(need)).map(({ provider, ready, missing }) => ({ provider, ready, missing }));
+        const providers = (await n.status(need))
+          .filter(({ provider }) => !flags.keyless || keyless(n.registry.providers[provider]))
+          .map(({ provider, ready, missing }) => ({ provider, ready, missing }));
+        if (flags.keyless && !providers.length) continue;
         needs.push({ need, title: definition.title, ready: providers.some((p) => p.ready), providers });
       }
       out(JSON.stringify({ needs }, null, 2));
@@ -88,7 +101,12 @@ const commands = {
     }
     const reg = loadRegistry(loadConfig());
     const w = Math.max(...Object.keys(reg.needs).map((n) => n.length));
-    for (const [id, d] of Object.entries(reg.needs)) out(`${id.padEnd(w)}  ${d.title}\n${" ".repeat(w)}  ${Object.entries(reg.providers).filter(([, p]) => p.implements[id]).map(([k]) => k).join(", ")}`);
+    for (const [id, d] of Object.entries(reg.needs)) {
+      const choices = Object.entries(reg.providers)
+        .filter(([, p]) => p.implements[id] && (!flags.keyless || keyless(p)))
+        .map(([k, p]) => label(k, p, id));
+      if (choices.length) out(`${id.padEnd(w)}  ${d.title}\n${" ".repeat(w)}  ${choices.join(", ")}`);
+    }
   },
   async show({ rest: [id] }) {
     const reg = loadRegistry(loadConfig()); const d = reg.needs[id];
@@ -171,6 +189,7 @@ const commands = {
         }
       }
       if (json) {
+        if (flags.keyless && !providers.length) continue;
         needs.push({ need: id, ready: ready.length > 0, chosen, ...(warnings.length ? { warnings } : {}), providers: all.map(({ provider, ready, missing }) => ({ provider, ready, missing })) });
         continue;
       }
@@ -242,6 +261,7 @@ try {
     if (args.flags.format !== undefined && (!["list", "doctor"].includes(name) || !["json", "text"].includes(args.flags.format))) {
       throw usage("--format must be json or text, and is only available for list and doctor");
     }
+    if (args.flags.keyless && name !== "list") throw usage("--keyless is only available for list");
     await commands[name](args);
   }
 } catch (e) {

@@ -47,6 +47,17 @@ class CliTests(unittest.TestCase):
         self.assertIn("Effect: reads only", self.equal_commands("show", "currency.rate").stdout)
         self.equal_commands("show", "unknown", status=2)
 
+    def test_keyless_list(self):
+        full = self.equal_commands("list").stdout
+        self.assertIn("openweather", full)
+        self.assertIn("open-meteo [no key]", full)
+        filtered = self.equal_commands("list", "--keyless").stdout
+        self.assertIn("frankfurter [no key]", filtered)
+        self.assertIn("ollama [no key] [local]", filtered)
+        self.assertNotIn("openweather", filtered)
+        self.assertNotIn("email.send", filtered)
+        self.equal_commands("doctor", "--keyless", status=2)
+
     def test_doctor_and_plan(self):
         (self.dir / "need.json").write_text(json.dumps({"use": {"message.send": "slack"}}), encoding="utf-8")
         self.assertIn("SLACK_BOT_TOKEN", self.equal_commands("doctor", status=1).stdout)

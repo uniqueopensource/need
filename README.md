@@ -1,6 +1,12 @@
-<a href="https://uniqueoss.com/need"><img src="docs/banner.png" width="100%" alt="Need, by Unique. Ask for a result, not an API. One line from your code fans out to many services."></a>
+<div align="center">
 
-# Need
+<h1>Need</h1>
+
+**Ask for a result, not an API.**
+
+Need sends messages, emails and payment links through the services you choose.
+
+[Website](https://uniqueoss.com/need) · [Try it in your browser](https://uniqueoss.com/need#try) · [Get started](https://uniqueoss.com/need/docs) · [Jobs and services](https://uniqueoss.com/need#jobs) · [Install](https://uniqueoss.com/need#start)
 
 [![Release 1.0.0-rc.2](https://img.shields.io/badge/release-1.0.0--rc.2-111111)](https://github.com/uniqueopensource/need/releases)
 [![CI](https://github.com/uniqueopensource/need/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/uniqueopensource/need/actions/workflows/ci.yml)
@@ -8,10 +14,45 @@
 [![PyPI](https://img.shields.io/badge/PyPI-needkit-111111)](https://pypi.org/project/needkit/)
 [![License Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-111111)](LICENSE)
 [![Docker pulls](https://img.shields.io/docker/pulls/uniqueoss/need?logo=docker&logoColor=white&label=docker%20pulls&color=2496ED)](https://hub.docker.com/r/uniqueoss/need)
+[![GitHub stars](https://img.shields.io/github/stars/uniqueopensource/need?logo=github&label=stars&color=F5B301)](https://github.com/uniqueopensource/need/stargazers)
 
-[Website](https://uniqueoss.com/need) · [Try it in your browser](https://uniqueoss.com/need#try) · [Get started](https://uniqueoss.com/need/docs) · [Jobs and services](https://uniqueoss.com/need#jobs) · [Install](https://uniqueoss.com/need#start)
+</div>
 
-**Ask for a result, not an API.** Need sends messages, emails and payment links through the services you choose. If one is down it tries the next, but only when that cannot do the job twice.
+**npx (Node.js)**
+
+```sh
+npx @uniqueoss/needkit demo
+```
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://raw.githubusercontent.com/uniqueopensource/need/main/install.ps1 | iex
+```
+
+**Windows (Command Prompt)**
+
+```bat
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/uniqueopensource/need/main/install.ps1 | iex"
+```
+
+**macOS and Linux (Terminal)**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/uniqueopensource/need/main/install.sh | sh
+```
+
+Works on a computer without Node.js or Python. Everything it needs comes along. Run it again any time to update.
+
+Then run it. If the command is not found, open a new terminal window first.
+
+```sh
+need demo
+```
+
+<a href="https://uniqueoss.com/need"><img src="docs/banner.png" width="100%" alt="Need, by Unique. Ask for a result, not an API. One line from your code fans out to many services."></a>
+
+Need sends messages, emails and payment links through the services you choose. If one is down it tries the next, but only when that cannot do the job twice.
 
 ```js
 import need from "@uniqueoss/needkit";
